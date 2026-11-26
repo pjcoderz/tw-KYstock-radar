@@ -10,12 +10,12 @@ tab1, tab2 = st.tabs(["🔍 今日高風險紅燈雷達", "📊 歷史預警勝�
 with tab1:
     try:
         df = pd.read_csv("screening_result.csv")
-        latest_time = df["更新時間"].iloc[0] if not df.empty else "未知"
+        latest_time = df["更新時間"].to_numpy().item(0) if not df.empty else "未知"
         st.info(f"📅 最新資料更新時間：{latest_time}（每個交易日 16:30 自動更新）")
         
         col1, col2, col3 = st.columns(3)
         with col1:
-            min_alerts = st.selectbox("選擇最低紅燈警示數", [0, 1, 2, 3], index=1)
+            min_alerts = st.slider("選擇最低紅燈警示數", min_value=1, max_value=3, value=2)
         with col2:
             only_ky = st.checkbox("僅顯示 -KY 股", value=False)
         with col3:
