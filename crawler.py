@@ -7,29 +7,56 @@ from datetime import datetime, timedelta
 
 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 
+HEADERS = {
+    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+}
+
 def run_all():
     today_str = datetime.now().strftime("%Y-%m-%d")
+    print("開始抓取證交所每日收盤行情...")
     
+    # 1. 抓取證交所當日全市場收盤行情
     twse_url = "https://twse.com.tw"
-    twse_df = pd.DataFrame(requests.get(twse_url, verify=False).json())
+    res_twse = requests.get(twse_url, headers=HEADERS, verify=False, timeout=30)
+    twse_df = pd.DataFrame(res_twse.json())
     twse_df["Code"] = twse_df["Code"].astype(str).str.strip()
     twse_df["收盤價"] = pd.to_numeric(twse_df["ClosingPrice"], errors="coerce")
     twse_df["成交張數"] = (pd.to_numeric(twse_df["TradeVolume"], errors="coerce") / 1000).round(0)
     latest_price_map = dict(zip(twse_df["Code"], twse_df["收盤價"]))
     
+    # 2. 抓取證交所董監事持股與質押比例（加入防呆避免欄位名稱變動）
+    print("開始抓取董監質押比例...")
     pledge_url = "https://twse.com.tw"
-    pledge_df = pd.DataFrame(requests.get(pledge_url, verify=False).json())
-    pledge_df["Code"] = pledge_df["公司代號"].astype(str).str.strip()
-    pledge_df["董監質押比(%)"] = pd.to_numeric(pledge_df["全體董監設質股數占全體董監持股數比率"], errors="coerce").fillna(0)
-    pledge_sub = pledge_df[["Code", "董監質押比(%)"]].drop_duplicates(subset=["Code"])
-    
-    tdcc_url = "https://tdcc.com.tw"
-    tdcc_df = pd.read_csv(tdcc_url)
-    big_holders = tdcc_df[tdcc_df["持股分級"] == 15][["證券代號", "占集保庫存數比例%"]].copy()
-    big_holders.columns = ["Code", "千張大戶持股比(%)"]
-    big_holders["Code"] = big_holders["Code"].astype(str).str.strip()
-    big_holders["千張大戶持股比(%)"] = pd.to_numeric(big_holders["千張大戶持股比(%)"], errors="coerce")
-    
+    try:
+        res_pledge = requests.get(pledge_url, headers=HEADERS, verify=False, timeout=30)
+        pledge_df = pd.DataFrame(res_pledge.json())
+        code_col = [c for c in pledge_df.columns if "代號" in c][0]
+        ratio_col = [c for c in pledge_df.columns if "設質" in c and "比率" in c][0]
+        pledge_df["Code"] = pledge_df[code_col].astype(str).str.strip()
+        pledge_df["董監質押比(%)"] = pd.to_numeric(pledge_df[ratio_col], errors="coerce").fillna(0)
+        pledge_sub = pledge_df[["Code", "董監質押比(%)"]].drop_duplicates(subset=["Code"])
+    except Exception as e:
+        print(f"質押資料略過: {e}")
+        pledge_sub = pd.DataFrame(columns=["Code", "董監質押比(%)"])
+        
+    # 3. 抓取集保中心最新千張大戶持股比
+    print("開始抓取集保大戶股權分散表...")
+    try:
+        tdcc_url = "https://tdcc.com.tw"
+        tdcc_df = pd.read_csv(tdcc_url)
+        level_col = [c for c in tdcc_df.columns if "分級" in c][0]
+        id_col = [c for c in tdcc_df.columns if "代號" in c][0]
+        pct_col = [c for c in tdcc_df.columns if "比例" in c][0]
+        
+        big_holders = tdcc_df[tdcc_df[level_col] == 15][[id_col, pct_col]].copy()
+        big_holders.columns = ["Code", "千張大戶持股比(%)"]
+        big_holders["Code"] = big_holders["Code"].astype(str).str.strip()
+        big_holders["千張大戶持股比(%)"] = pd.to_numeric(big_holders["千張大戶持股比(%)"], errors="coerce")
+    except Exception as e:
+        print(f"集保資料略過: {e}")
+        big_holders = pd.DataFrame(columns=["Code", "千張大戶持股比(%)"])
+
+    # 4. 整併全市場資料並計算三道紅燈
     df = pd.merge(twse_df, big_holders, on="Code", how="left")
     df = pd.merge(df, pledge_sub, on="Code", how="left")
     df["董監質押比(%)"] = df["董監質押比(%)"].fillna(0)
@@ -51,15 +78,18 @@ def run_all():
     ]
     result_df = df[output_cols].sort_values(by=["紅燈警示數", "成交張數"], ascending=[False, False])
     result_df.to_csv("screening_result.csv", index=False, encoding="utf-8-sig")
+    print("今日篩選清單儲存成功！")
     
+    # 5. 自動回溯評估模組
     history_file = "alert_history.csv"
     high_risk_df = result_df[result_df["紅燈警示數"] >= 2].copy()
     
     if not os.path.exists(history_file):
+        print("首次啟動，正在回抓過去一年歷史股價進行回測...")
         records = []
         one_year_ago = (datetime.now() - timedelta(days=365)).strftime("%Y-%m-%d")
         
-        for _, row in high_risk_df.head(40).iterrows():
+        for _, row in high_risk_df.head(30).iterrows():
             code = str(row["Code"])
             ticker = f"{code}.TW"
             try:
@@ -87,7 +117,8 @@ def run_all():
                         "追蹤天數": 365, "最新股價": curr_price, "累計漲跌幅(%)": pct_change,
                         "波段最高價": high_p, "波段最低價": low_p, "最大潛在跌幅(%)": max_drop, "預測狀態": status
                     })
-            except Exception:
+            except Exception as e:
+                print(f"{code} 回測略過: {e}")
                 continue
         hist_df = pd.DataFrame(records)
     else:
