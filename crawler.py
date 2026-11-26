@@ -4,17 +4,29 @@ import os
 import yfinance as yf
 from datetime import datetime, timedelta
 
+API_URL = "https://api.finmindtrade.com/api/v4/data"
+
+def fetch_finmind(params):
+    """安全呼叫 FinMind API，避免網路或格式錯誤直接崩潰"""
+    try:
+        res = requests.get(API_URL, params=params, timeout=30)
+        res.raise_for_status()
+        data = res.json()
+        return data.get("data", [])
+    except Exception as e:
+        print(f"FinMind 抓取異常 ({params.get('dataset')}): {e}")
+        return []
+
 def run_all():
     today_str = datetime.now().strftime("%Y-%m-%d")
     print("1. 透過 FinMind 全球節點抓取台股全市場基本資料...")
     
     # 1. 取得全市場股票清單（自動篩出上市櫃股票與 -KY 股）
-    info_url = "https://finmindtrade.com"
-    info_params = {"dataset": "TaiwanStockInfo"}
-    res_info = requests.get(info_url, params=info_params, timeout=30).json()
-    info_df = pd.DataFrame(res_info["data"])
-    
-    # 只保留一般上市櫃股票 (排除權證與ETF)
+    info_data = fetch_finmind({"dataset": "TaiwanStockInfo"})
+    if not info_data:
+        raise RuntimeError("無法取得 TaiwanStockInfo，請稍後再試。")
+        
+    info_df = pd.DataFrame(info_data)
     info_df = info_df[info_df["stock_id"].str.len() == 4].drop_duplicates(subset=["stock_id"])
     info_df = info_df[["stock_id", "stock_name", "industry_category", "type"]].copy()
     info_df.columns = ["Code", "Name", "產業別", "市場別"]
@@ -24,13 +36,19 @@ def run_all():
     price_df = pd.DataFrame()
     for i in range(0, 7):
         check_date = (datetime.now() - timedelta(days=i)).strftime("%Y-%m-%d")
-        p_params = {"dataset": "TaiwanStockPrice", "date": check_date}
-        res_p = requests.get(info_url, params=p_params, timeout=30).json()
-        if res_p.get("data") and len(res_p["data"]) > 500:
-            price_df = pd.DataFrame(res_p["data"])
+        p_data = fetch_finmind({
+            "dataset": "TaiwanStockPrice",
+            "start_date": check_date,
+            "end_date": check_date
+        })
+        if len(p_data) > 500:
+            price_df = pd.DataFrame(p_data)
             print(f"成功取得 {check_date} 收盤行情，共 {len(price_df)} 檔")
             break
             
+    if price_df.empty:
+        raise RuntimeError("過去 7 天皆無法取得全市場收盤行情。")
+        
     price_sub = price_df[["stock_id", "close", "Trading_Volume"]].copy()
     price_sub.columns = ["Code", "收盤價", "成交股數"]
     price_sub["成交張數"] = (pd.to_numeric(price_sub["成交股數"], errors="coerce") / 1000).round(0)
@@ -41,11 +59,13 @@ def run_all():
     tdcc_df = pd.DataFrame()
     for i in range(0, 14):
         check_date = (datetime.now() - timedelta(days=i)).strftime("%Y-%m-%d")
-        t_params = {"dataset": "TaiwanStockHoldingSharesPer", "date": check_date}
-        res_t = requests.get(info_url, params=t_params, timeout=30).json()
-        if res_t.get("data") and len(res_t["data"]) > 1000:
-            raw_tdcc = pd.DataFrame(res_t["data"])
-            # 篩選 1,000 張以上大戶 (HoldingSharesLevel == "more than 1,000,001")
+        t_data = fetch_finmind({
+            "dataset": "TaiwanStockHoldingSharesPer",
+            "start_date": check_date,
+            "end_date": check_date
+        })
+        if len(t_data) > 1000:
+            raw_tdcc = pd.DataFrame(t_data)
             big_h = raw_tdcc[raw_tdcc["HoldingSharesLevel"].str.contains("1,000,001", na=False)].copy()
             if not big_h.empty:
                 tdcc_df = big_h[["stock_id", "percent"]].copy()
@@ -58,6 +78,7 @@ def run_all():
     if not tdcc_df.empty:
         df = pd.merge(df, tdcc_df, on="Code", how="left")
     else:
+        print("提醒：本次未取得集保大戶資料，將暫以空值顯示。")
         df["千張大戶持股比(%)"] = None
         
     df["收盤價"] = pd.to_numeric(df["收盤價"], errors="coerce")
