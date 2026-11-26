@@ -2,13 +2,17 @@ import streamlit as st
 import pandas as pd
 import os
 
-st.set_page_config(page_title="台股防雷篩選與自動回溯雷達", layout="wide")
-st.title("🚨 台股防雷篩選與自動回溯驗證系統")
-st.markdown("自動串接 **臺灣證券交易所** 與 **集保結算所** 公開數據，即時過濾 **KY架構、大戶持股偏低、股價弱勢區** 標的，並每日自動回溯驗證歷史勝率。")
+st.set_page_config(
+    page_title="台股防雷篩選與自動回溯雷達",
+    page_icon="🚨",
+    layout="wide",
+    initial_sidebar_state="collapsed"
+)
 
 # --- 訪問計數器邏輯（1,000 起跳，千位數以下即為真實訪問次數） ---
 BASE_VISITS = 1000
 COUNTER_FILE = "visit_count.txt"
+CONTACT_FORM_URL = "https://forms.gle/cPhF8jTsEaycnrGdA"
 
 
 def get_and_increment_visits():
@@ -41,36 +45,421 @@ def get_and_increment_visits():
 
 total_visits = get_and_increment_visits()
 
+# --- 側邊欄：外觀與閱讀個人化設定 ---
+with st.sidebar:
+    st.markdown("## 🎨 外觀與閱讀設定")
+    st.caption("可隨時調整配色與字級，手機瀏覽更順眼")
+
+    theme_choice = st.selectbox(
+        "選擇介面主題色系",
+        ["🌌 霓虹暗夜 (Fintech Dark)", "☀️ 極簡白晝 (Clean Light)", "⚡ 賽博琥珀 (Cyber Amber)"],
+        index=0
+    )
+
+    font_choice = st.radio(
+        "字體大小",
+        ["標準 (16px)", "舒適 (18px)", "大字 (20px)"],
+        index=0,
+        horizontal=True
+    )
+
+    view_mode = st.radio(
+        "清單顯示模式",
+        ["自動混合 (推薦)", "📱 精緻卡片 (適合手機)", "📊 完整數據表 (適合電腦)"],
+        index=0
+    )
+
+    st.divider()
+    st.caption(f"👁️ 累計瀏覽人次：**{total_visits:,}** 次")
+    st.link_button("✉️ 聯絡作者 / 回報建議", CONTACT_FORM_URL, use_container_width=True)
+
+# --- 主題色票與字級變數 ---
+THEMES = {
+    "🌌 霓虹暗夜 (Fintech Dark)": {
+        "bg": "#0B0F19",
+        "card_bg": "rgba(23, 31, 50, 0.78)",
+        "border": "rgba(99, 102, 241, 0.28)",
+        "text": "#F1F5F9",
+        "subtext": "#94A3B8",
+        "accent": "#6366F1",
+        "accent_grad": "linear-gradient(135deg, #1E1B4B 0%, #312E81 45%, #0F172A 100%)",
+        "badge_bg": "rgba(239, 68, 68, 0.16)",
+        "badge_text": "#FCA5A5",
+    },
+    "☀️ 極簡白晝 (Clean Light)": {
+        "bg": "#F8FAFC",
+        "card_bg": "rgba(255, 255, 255, 0.92)",
+        "border": "rgba(148, 163, 184, 0.35)",
+        "text": "#0F172A",
+        "subtext": "#475569",
+        "accent": "#2563EB",
+        "accent_grad": "linear-gradient(135deg, #EFF6FF 0%, #DBEAFE 50%, #F1F5F9 100%)",
+        "badge_bg": "rgba(220, 38, 38, 0.10)",
+        "badge_text": "#B91C1C",
+    },
+    "⚡ 賽博琥珀 (Cyber Amber)": {
+        "bg": "#12100E",
+        "card_bg": "rgba(32, 27, 22, 0.82)",
+        "border": "rgba(245, 158, 11, 0.32)",
+        "text": "#FEF3C7",
+        "subtext": "#D6D3D1",
+        "accent": "#F59E0B",
+        "accent_grad": "linear-gradient(135deg, #291D0E 0%, #451A03 45%, #18181B 100%)",
+        "badge_bg": "rgba(245, 158, 11, 0.18)",
+        "badge_text": "#FCD34D",
+    }
+}
+
+FONT_SIZES = {
+    "標準 (16px)": "16px",
+    "舒適 (18px)": "18px",
+    "大字 (20px)": "20px",
+}
+
+t = THEMES[theme_choice]
+base_font = FONT_SIZES[font_choice]
+
+# --- 注入響應式 (RWD) 與潮流 UI 樣式 ---
+st.markdown(
+    f"""
+    <style>
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&family=Noto+Sans+TC:wght@400;500;700&display=swap');
+
+    html, body, [class*="css"] {{
+        font-family: 'Inter', 'Noto Sans TC', sans-serif;
+        font-size: {base_font};
+        color: {t["text"]};
+    }}
+
+    .stApp {{
+        background-color: {t["bg"]};
+        color: {t["text"]};
+    }}
+
+    /* 頂部漸層視覺主看板 */
+    .hero-banner {{
+        background: {t["accent_grad"]};
+        border: 1px solid {t["border"]};
+        border-radius: 18px;
+        padding: 1.6rem 1.8rem;
+        margin-bottom: 1.2rem;
+        box-shadow: 0 10px 30px -10px rgba(0, 0, 0, 0.35);
+    }}
+    .hero-tag {{
+        display: inline-block;
+        background: {t["badge_bg"]};
+        color: {t["badge_text"]};
+        border: 1px solid {t["border"]};
+        padding: 0.2rem 0.7rem;
+        border-radius: 999px;
+        font-size: 0.8em;
+        font-weight: 700;
+        letter-spacing: 0.04em;
+        margin-bottom: 0.6rem;
+    }}
+    .hero-title {{
+        font-size: 1.85em;
+        font-weight: 800;
+        margin: 0 0 0.4rem 0;
+        line-height: 1.25;
+        color: {t["text"]};
+    }}
+    .hero-sub {{
+        font-size: 0.95em;
+        color: {t["subtext"]};
+        margin: 0;
+        line-height: 1.55;
+    }}
+
+    /* 玻璃擬態數據摘要卡 */
+    .kpi-grid {{
+        display: grid;
+        grid-template-columns: repeat(4, 1fr);
+        gap: 0.85rem;
+        margin-bottom: 1.1rem;
+    }}
+    .kpi-card {{
+        background: {t["card_bg"]};
+        border: 1px solid {t["border"]};
+        border-radius: 14px;
+        padding: 1rem 1.1rem;
+        backdrop-filter: blur(10px);
+    }}
+    .kpi-label {{
+        font-size: 0.82em;
+        color: {t["subtext"]};
+        margin-bottom: 0.25rem;
+    }}
+    .kpi-value {{
+        font-size: 1.45em;
+        font-weight: 800;
+        color: {t["text"]};
+    }}
+
+    /* 手機版高風險個股精緻卡片 */
+    .stock-card {{
+        background: {t["card_bg"]};
+        border: 1px solid {t["border"]};
+        border-radius: 16px;
+        padding: 1.05rem 1.15rem;
+        margin-bottom: 0.85rem;
+        backdrop-filter: blur(10px);
+        transition: transform 0.15s ease;
+    }}
+    .stock-card-header {{
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        margin-bottom: 0.6rem;
+    }}
+    .stock-name {{
+        font-size: 1.12em;
+        font-weight: 700;
+        color: {t["text"]};
+    }}
+    .stock-meta {{
+        font-size: 0.82em;
+        color: {t["subtext"]};
+    }}
+    .light-pill {{
+        padding: 0.22rem 0.65rem;
+        border-radius: 999px;
+        font-size: 0.82em;
+        font-weight: 700;
+    }}
+    .light-3 {{
+        background: rgba(239, 68, 68, 0.2);
+        color: #F87171;
+        border: 1px solid rgba(239, 68, 68, 0.45);
+    }}
+    .light-2 {{
+        background: rgba(245, 158, 11, 0.2);
+        color: #FBBF24;
+        border: 1px solid rgba(245, 158, 11, 0.45);
+    }}
+    .light-1 {{
+        background: rgba(59, 130, 246, 0.18);
+        color: #60A5FA;
+        border: 1px solid rgba(59, 130, 246, 0.4);
+    }}
+    .stock-stats {{
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 0.5rem;
+        padding-top: 0.6rem;
+        border-top: 1px solid {t["border"]};
+        font-size: 0.88em;
+    }}
+    .stat-title {{
+        color: {t["subtext"]};
+        font-size: 0.82em;
+    }}
+    .stat-num {{
+        font-weight: 700;
+        color: {t["text"]};
+    }}
+
+    /* 手機與平板響應式斷點 (RWD) */
+    @media (max-width: 900px) {{
+        .kpi-grid {{
+            grid-template-columns: repeat(2, 1fr);
+        }}
+    }}
+    @media (max-width: 600px) {{
+        .block-container {{
+            padding-top: 1.2rem !important;
+            padding-left: 0.85rem !important;
+            padding-right: 0.85rem !important;
+        }}
+        .hero-banner {{
+            padding: 1.15rem 1.1rem;
+            border-radius: 14px;
+        }}
+        .hero-title {{
+            font-size: 1.38em;
+        }}
+        .kpi-grid {{
+            grid-template-columns: repeat(2, 1fr);
+            gap: 0.6rem;
+        }}
+        .kpi-value {{
+            font-size: 1.2em;
+        }}
+    }}
+    </style>
+    """,
+    unsafe_allow_html=True
+)
+
+# --- 頂部 Hero Banner ---
+st.markdown(
+    """
+    <div class="hero-banner">
+        <div class="hero-tag">TWSE × TPEX × TDCC AUTO RADAR</div>
+        <h1 class="hero-title">🚨 台股防雷篩選與自動回溯雷達</h1>
+        <p class="hero-sub">
+            每日盤後自動串接證交所、櫃買中心與集保大戶數據，即時掃描 <b>KY 架構、千張大戶偏低、低價弱勢區</b> 風險標的，並持續追蹤歷史回測勝率。<br>
+            <small>💡 點擊左上角 <b>「&gt;」</b> 開啟側邊欄，可自由切換主題配色、字體大小與手機卡片模式。</small>
+        </p>
+    </div>
+    """,
+    unsafe_allow_html=True
+)
+
 tab1, tab2 = st.tabs(["🔍 今日高風險紅燈雷達", "📊 歷史預警勝率回溯成績單"])
 
 with tab1:
     try:
-        df = pd.read_csv("screening_result.csv")
+        df = pd.read_csv("screening_result.csv", dtype={"Code": str})
         latest_time = df["更新時間"].to_numpy().item(0) if not df.empty else "未知"
-        st.info(f"📅 最新資料更新時間：{latest_time}（每個交易日 16:30 自動更新）")
+        red3_count = int((df["紅燈警示數"] == 3).sum()) if not df.empty else 0
+        red2_count = int((df["紅燈警示數"] == 2).sum()) if not df.empty else 0
+        ky_total = int(df["紅燈1_KY股"].sum()) if not df.empty else 0
 
-        col1, col2, col3 = st.columns(3)
-        with col1:
-            min_alerts = st.slider("選擇最低紅燈警示數", min_value=1, max_value=3, value=2)
-        with col2:
-            only_ky = st.checkbox("僅顯示 -KY 股", value=False)
-        with col3:
-            search_code = st.text_input("搜尋股票代號或名稱（例如：6415）")
+        # 頂部 4 格響應式 KPI 摘要卡片
+        st.markdown(
+            f"""
+            <div class="kpi-grid">
+                <div class="kpi-card">
+                    <div class="kpi-label">🔴 3 紅燈極高風險</div>
+                    <div class="kpi-value" style="color:#F87171;">{red3_count} 檔</div>
+                </div>
+                <div class="kpi-card">
+                    <div class="kpi-label">🟠 2 紅燈警戒區</div>
+                    <div class="kpi-value" style="color:#FBBF24;">{red2_count} 檔</div>
+                </div>
+                <div class="kpi-card">
+                    <div class="kpi-label">🌐 追蹤全市場 KY 股</div>
+                    <div class="kpi-value">{ky_total} 檔</div>
+                </div>
+                <div class="kpi-card">
+                    <div class="kpi-label">🕒 數據更新時間</div>
+                    <div class="kpi-value" style="font-size:1.02em;padding-top:0.25rem;">{latest_time}</div>
+                </div>
+            </div>
+            """,
+            unsafe_allow_html=True
+        )
 
-        filtered_df = df[df["紅燈警示數"] >= min_alerts]
+        # 篩選控制區
+        with st.container():
+            col1, col2, col3 = st.columns([1.2, 1, 1.3])
+            with col1:
+                min_alerts = st.slider("最低紅燈警示數", min_value=1, max_value=3, value=2)
+            with col2:
+                only_ky = st.checkbox("僅顯示 -KY 股", value=False)
+            with col3:
+                search_code = st.text_input("搜尋代號或名稱", placeholder="例如：6591 或 動力")
+
+        filtered_df = df[df["紅燈警示數"] >= min_alerts].copy()
         if only_ky:
             filtered_df = filtered_df[filtered_df["紅燈1_KY股"] == True]
         if search_code:
+            kw = search_code.strip()
             filtered_df = filtered_df[
-                filtered_df["Code"].astype(str).str.contains(search_code) |
-                filtered_df["Name"].str.contains(search_code)
+                filtered_df["Code"].astype(str).str.contains(kw, case=False, na=False) |
+                filtered_df["Name"].str.contains(kw, case=False, na=False)
             ]
 
-        st.subheader(f"🚩 符合條件標的（共 {len(filtered_df)} 檔）")
-        st.dataframe(filtered_df, use_container_width=True, height=550)
+        st.markdown(f"### 🚩 符合條件標的（共 {len(filtered_df)} 檔）")
+
+        # 卡片渲染函式（手機／平板閱讀體驗極佳）
+        def render_stock_cards(sub_df, limit=30):
+            for _, row in sub_df.head(limit).iterrows():
+                alerts = int(row["紅燈警示數"])
+                pill_cls = f"light-{alerts}" if alerts in [1, 2, 3] else "light-1"
+                lights_icon = "🔴" * alerts
+                holder_val = f"{row['千張大戶持股比(%)']:.2f}%" if pd.notna(row["千張大戶持股比(%)"]) else "無資料"
+                market_tag = "上市" if row["市場別"] == "twse" else "上櫃"
+                st.markdown(
+                    f"""
+                    <div class="stock-card">
+                        <div class="stock-card-header">
+                            <div>
+                                <div class="stock-name">{row['Code']} {row['Name']}</div>
+                                <div class="stock-meta">{market_tag} ・ {row['產業別']}</div>
+                            </div>
+                            <span class="light-pill {pill_cls}">{lights_icon} {alerts} 紅燈</span>
+                        </div>
+                        <div class="stock-stats">
+                            <div>
+                                <div class="stat-title">收盤價</div>
+                                <div class="stat-num">{row['收盤價']} 元</div>
+                            </div>
+                            <div>
+                                <div class="stat-title">千張大戶持股</div>
+                                <div class="stat-num">{holder_val}</div>
+                            </div>
+                            <div>
+                                <div class="stat-title">成交張數</div>
+                                <div class="stat-num">{int(row['成交張數']):,} 張</div>
+                            </div>
+                        </div>
+                    </div>
+                    """,
+                    unsafe_allow_html=True
+                )
+            if len(sub_df) > limit:
+                st.caption(f"卡片模式僅預覽前 {limit} 檔，完整 {len(sub_df)} 檔清單請切換至數據表或下載 CSV。")
+
+        # 準備美化的表格欄位設定
+        display_df = filtered_df.copy()
+        display_df["警示燈號"] = display_df["紅燈警示數"].apply(lambda x: "🔴" * int(x))
+        table_cols = [
+            "警示燈號", "Code", "Name", "市場別", "產業別",
+            "收盤價", "成交張數", "千張大戶持股比(%)", "紅燈警示數"
+        ]
+
+        if view_mode == "📱 精緻卡片 (適合手機)":
+            render_stock_cards(filtered_df, limit=50)
+        elif view_mode == "📊 完整數據表 (適合電腦)":
+            st.dataframe(
+                display_df[table_cols],
+                use_container_width=True,
+                height=540,
+                hide_index=True,
+                column_config={
+                    "收盤價": st.column_config.NumberColumn("收盤價 (元)", format="%.2f"),
+                    "成交張數": st.column_config.NumberColumn("成交張數", format="%d 張"),
+                    "千張大戶持股比(%)": st.column_config.ProgressColumn(
+                        "千張大戶持股比",
+                        format="%.2f%%",
+                        min_value=0,
+                        max_value=100,
+                    ),
+                }
+            )
+        else:
+            # 自動混合模式：上方直接顯示最危險的 3 紅燈卡片，下方提供完整互動數據表
+            top_red3 = filtered_df[filtered_df["紅燈警示數"] == 3]
+            if not top_red3.empty:
+                st.caption("⚡ 重點警戒速覽（3 紅燈全中標的）")
+                render_stock_cards(top_red3, limit=10)
+
+            st.dataframe(
+                display_df[table_cols],
+                use_container_width=True,
+                height=500,
+                hide_index=True,
+                column_config={
+                    "收盤價": st.column_config.NumberColumn("收盤價 (元)", format="%.2f"),
+                    "成交張數": st.column_config.NumberColumn("成交張數", format="%d 張"),
+                    "千張大戶持股比(%)": st.column_config.ProgressColumn(
+                        "千張大戶持股比",
+                        format="%.2f%%",
+                        min_value=0,
+                        max_value=100,
+                    ),
+                }
+            )
 
         csv_data = filtered_df.to_csv(index=False).encode("utf-8-sig")
-        st.download_button("📥 下載篩選清單 (CSV)", data=csv_data, file_name="tw_stock_alerts.csv", mime="text/csv")
+        st.download_button(
+            "📥 下載完整篩選清單 (CSV)",
+            data=csv_data,
+            file_name="tw_stock_alerts.csv",
+            mime="text/csv"
+        )
     except Exception as e:
         st.warning(f"資料尚未生成或讀取異常，請先完成 GitHub Actions 首次排程執行。（錯誤細節：{e}）")
 
@@ -79,7 +468,7 @@ with tab2:
     st.caption("系統首次啟動時自動回測過去 1 年高風險標的表現，並於每個交易日收盤後持續追蹤累計漲跌幅與波段最大跌幅。")
 
     try:
-        hist_df = pd.read_csv("alert_history.csv")
+        hist_df = pd.read_csv("alert_history.csv", dtype={"Code": str})
         if len(hist_df) > 0:
             total_tracked = len(hist_df)
             down_count = len(hist_df[hist_df["累計漲跌幅(%)"] < 0])
@@ -87,14 +476,42 @@ with tab2:
             avg_return = round(hist_df["累計漲跌幅(%)"].mean(), 2)
             worst_squeeze = round(hist_df["累計漲跌幅(%)"].max(), 2)
 
-            m1, m2, m3, m4 = st.columns(4)
-            m1.metric("累計追蹤高風險家數", f"{total_tracked} 檔")
-            m2.metric("後續下跌勝率 (看空準確率)", f"{win_rate} %")
-            m3.metric("被點名後平均漲跌幅", f"{avg_return} %")
-            m4.metric("最大逆勢上漲 (極端軋空風險)", f"+{worst_squeeze} %")
+            st.markdown(
+                f"""
+                <div class="kpi-grid">
+                    <div class="kpi-card">
+                        <div class="kpi-label">🎯 累計追蹤高風險家數</div>
+                        <div class="kpi-value">{total_tracked} 檔</div>
+                    </div>
+                    <div class="kpi-card">
+                        <div class="kpi-label">✅ 後續下跌勝率 (看空準確率)</div>
+                        <div class="kpi-value" style="color:#34D399;">{win_rate} %</div>
+                    </div>
+                    <div class="kpi-card">
+                        <div class="kpi-label">📉 被點名後平均漲跌幅</div>
+                        <div class="kpi-value">{avg_return} %</div>
+                    </div>
+                    <div class="kpi-card">
+                        <div class="kpi-label">🔥 最大逆勢上漲 (軋空風險)</div>
+                        <div class="kpi-value" style="color:#F87171;">+{worst_squeeze} %</div>
+                    </div>
+                </div>
+                """,
+                unsafe_allow_html=True
+            )
 
-            st.divider()
-            st.dataframe(hist_df.sort_values(by="累計漲跌幅(%)", ascending=True), use_container_width=True, height=520)
+            st.dataframe(
+                hist_df.sort_values(by="累計漲跌幅(%)", ascending=True),
+                use_container_width=True,
+                height=520,
+                hide_index=True,
+                column_config={
+                    "觸發時股價": st.column_config.NumberColumn(format="%.2f"),
+                    "最新股價": st.column_config.NumberColumn(format="%.2f"),
+                    "累計漲跌幅(%)": st.column_config.NumberColumn(format="%.2f%%"),
+                    "最大潛在跌幅(%)": st.column_config.NumberColumn(format="%.2f%%"),
+                }
+            )
         else:
             st.info("歷史追蹤帳本初始化中，將於下一交易日更新數據。")
     except Exception:
@@ -102,14 +519,11 @@ with tab2:
 
 st.divider()
 
-# --- 頁尾：訪問計數器 + 訪客聯絡按鈕 ---
-# 建立純文字 Google 表單後，把下方引號內的網址換成你的表單連結即可
-CONTACT_FORM_URL = "https://docs.google.com/forms/"
-
+# --- 頁尾：訪問計數器 + 訪客聯絡按鈕 + 免責聲明 ---
 f_col1, f_col2 = st.columns([3, 1])
 with f_col1:
-    st.caption(f"👁️ 累計瀏覽人次：**{total_visits:,}** 次")
+    st.caption(f"👁️ 累計瀏覽人次：**{total_visits:,}** 次 ｜ 每個交易日 16:30 自動更新")
 with f_col2:
     st.link_button("✉️ 聯絡作者 / 回報建議", CONTACT_FORM_URL, use_container_width=True)
 
-st.caption("⚠️ 免責聲明：本網站所有數據皆引自官方公開資訊並由程式自動演算回溯，僅供公司治理與財務風險研究參考，不構成任何個別有價證券之買進、賣出或放空推薦。")
+st.caption("⚠️ 免責聲明：本網站所有數據皆引自官方公開資訊並由程式自動演算回溯，僅供公司治理與財務風險研究參考，不構成任何個別有價證券之買進、賣出或放空推介。")
