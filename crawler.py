@@ -6,6 +6,9 @@ import urllib3
 import os
 import io
 import time
+import smtplib
+from email.mime.text import MIMEText
+from email.header import Header
 import yfinance as yf
 from datetime import datetime, timedelta, timezone
 
@@ -197,7 +200,6 @@ def fetch_all_market_prices(info_df):
 
 
 def fetch_tdcc_big_holders(info_df, prev_df, now_tw):
-    # 1. 主力：集保官方 OpenData 最新網址 (一次抓全市場)
     try:
         res = SESSION.get(
             "https://opendata.tdcc.com.tw/getOD.ashx?id=1-5",
@@ -219,7 +221,6 @@ def fetch_tdcc_big_holders(info_df, prev_df, now_tw):
     except Exception as e:
         print(f"[集保] OpenData 連線異常: {e}")
 
-    # 2. 備援：若集保官網連不上，改用 FinMind 逐檔補抓所有 -KY 股
     print("[集保] 啟動 FinMind 備援，補抓所有 -KY 股千張大戶資料...")
     ky_codes = info_df[info_df["Name"].str.contains("-KY", na=False)]["Code"].tolist()
     start_date = (now_tw - timedelta(days=21)).strftime("%Y-%m-%d")
@@ -255,7 +256,6 @@ def fetch_tdcc_big_holders(info_df, prev_df, now_tw):
         print(f"[集保] FinMind 備援成功取得 {len(records)} 檔 KY 股大戶資料")
         return pd.DataFrame(records).drop_duplicates(subset=["Code"])
 
-    # 3. 最後防線：保留前次儲存的有效數據不洗白
     if not prev_df.empty and "千張大戶持股比(%)" in prev_df.columns:
         valid_prev = prev_df.dropna(subset=["千張大戶持股比(%)"])
         if not valid_prev.empty:
@@ -266,6 +266,57 @@ def fetch_tdcc_big_holders(info_df, prev_df, now_tw):
 
     print("[集保] 暫無可用資料，本次以空值顯示")
     return pd.DataFrame()
+
+
+def send_alert_email(result_df, prev_df, today_str):
+    sender = os.environ.get("ALERT_EMAIL_SENDER", "").strip()
+    password = os.environ.get("ALERT_EMAIL_PASSWORD", "").strip()
+    receiver = os.environ.get("ALERT_EMAIL_RECEIVER", "").strip()
+
+    if not sender or not password or not receiver:
+        print("[通知] 尚未設定 Email Secrets，略過自動寄信。")
+        return
+
+    red3_df = result_df[result_df["紅燈警示數"] == 3].copy()
+    if red3_df.empty:
+        print("[通知] 今日無 3 紅燈標的，不需寄信。")
+        return
+
+    prev_red3_codes = set()
+    if not prev_df.empty and "紅燈警示數" in prev_df.columns:
+        prev_red3_codes = set(prev_df[prev_df["紅燈警示數"] == 3]["Code"].astype(str))
+
+    new_codes = set(red3_df["Code"].astype(str)) - prev_red3_codes
+    new_tag = f"（含 {len(new_codes)} 檔今日新進榜！）" if new_codes else "（名單無新增）"
+
+    lines = [
+        f"【台股 KY 防雷雷達】{today_str} 達標示警通知",
+        f"今日符合 3 項紅燈警示條件共 {len(red3_df)} 檔 {new_tag}：",
+        "-" * 45
+    ]
+    for _, r in red3_df.iterrows():
+        code = str(r["Code"])
+        is_new = "🆕 " if code in new_codes else "・ "
+        holder_pct = f"{r['千張大戶持股比(%)']}%" if pd.notna(r["千張大戶持股比(%)"]) else "N/A"
+        lines.append(
+            f"{is_new}{code} {r['Name']} | 收盤: {r['收盤價']} 元 | 千張大戶: {holder_pct} | 成交: {int(r['成交張數'])} 張"
+        )
+    lines.append("-" * 45)
+    lines.append("本通知由 GitHub Actions 自動排程發送，僅供數據篩選參考。")
+
+    subject = f"[台股防雷示警] {today_str} 共 {len(red3_df)} 檔達 3 紅燈標準 {new_tag}"
+    msg = MIMEText("\n".join(lines), "plain", "utf-8")
+    msg["Subject"] = Header(subject, "utf-8")
+    msg["From"] = sender
+    msg["To"] = receiver
+
+    try:
+        with smtplib.SMTP_SSL("smtp.gmail.com", 465, timeout=30) as server:
+            server.login(sender, password)
+            server.sendmail(sender, [receiver], msg.as_string())
+        print(f"[通知] 示警信件已成功寄出至 {receiver}")
+    except Exception as e:
+        print(f"[通知] 寄信失敗（不影響資料存檔）: {e}")
 
 
 def run_all():
@@ -404,6 +455,8 @@ def run_all():
 
     hist_df.to_csv(history_file, index=False, encoding="utf-8-sig")
     print("[完成] 所有篩選與回溯計算完成！")
+
+    send_alert_email(result_df, prev_screening, today_str)
 
 
 if __name__ == "__main__":
