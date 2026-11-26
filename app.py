@@ -316,7 +316,6 @@ with tab1:
         red2_count = int((df["紅燈警示數"] == 2).sum()) if not df.empty else 0
         ky_total = int(df["紅燈1_KY股"].sum()) if not df.empty else 0
 
-        # 頂部 4 格響應式 KPI 摘要卡片
         st.markdown(
             f"""
             <div class="kpi-grid">
@@ -341,7 +340,6 @@ with tab1:
             unsafe_allow_html=True
         )
 
-        # 篩選控制區
         with st.container():
             col1, col2, col3 = st.columns([1.2, 1, 1.3])
             with col1:
@@ -363,7 +361,6 @@ with tab1:
 
         st.markdown(f"### 🚩 符合條件標的（共 {len(filtered_df)} 檔）")
 
-        # 卡片渲染函式（手機／平板閱讀體驗極佳）
         def render_stock_cards(sub_df, limit=30):
             for _, row in sub_df.head(limit).iterrows():
                 alerts = int(row["紅燈警示數"])
@@ -402,7 +399,6 @@ with tab1:
             if len(sub_df) > limit:
                 st.caption(f"卡片模式僅預覽前 {limit} 檔，完整 {len(sub_df)} 檔清單請切換至數據表或下載 CSV。")
 
-        # 準備美化的表格欄位設定
         display_df = filtered_df.copy()
         display_df["警示燈號"] = display_df["紅燈警示數"].apply(lambda x: "🔴" * int(x))
         table_cols = [
@@ -430,7 +426,6 @@ with tab1:
                 }
             )
         else:
-            # 自動混合模式：上方直接顯示最危險的 3 紅燈卡片，下方提供完整互動數據表
             top_red3 = filtered_df[filtered_df["紅燈警示數"] == 3]
             if not top_red3.empty:
                 st.caption("⚡ 重點警戒速覽（3 紅燈全中標的）")
@@ -468,50 +463,81 @@ with tab2:
     st.caption("系統首次啟動時自動回測過去 1 年高風險標的表現，並於每個交易日收盤後持續追蹤累計漲跌幅與波段最大跌幅。")
 
     try:
-        hist_df = pd.read_csv("alert_history.csv", dtype={"Code": str})
-        if len(hist_df) > 0:
-            total_tracked = len(hist_df)
-            down_count = len(hist_df[hist_df["累計漲跌幅(%)"] < 0])
-            win_rate = round((down_count / total_tracked) * 100, 1)
-            avg_return = round(hist_df["累計漲跌幅(%)"].mean(), 2)
-            worst_squeeze = round(hist_df["累計漲跌幅(%)"].max(), 2)
+        raw_hist_df = pd.read_csv("alert_history.csv", dtype={"Code": str})
+        if len(raw_hist_df) > 0:
+            raw_hist_df["紅燈警示數"] = pd.to_numeric(raw_hist_df["紅燈警示數"], errors="coerce").fillna(0).astype(int)
 
-            st.markdown(
-                f"""
-                <div class="kpi-grid">
-                    <div class="kpi-card">
-                        <div class="kpi-label">🎯 累計追蹤高風險家數</div>
-                        <div class="kpi-value">{total_tracked} 檔</div>
-                    </div>
-                    <div class="kpi-card">
-                        <div class="kpi-label">✅ 後續下跌勝率 (看空準確率)</div>
-                        <div class="kpi-value" style="color:#34D399;">{win_rate} %</div>
-                    </div>
-                    <div class="kpi-card">
-                        <div class="kpi-label">📉 被點名後平均漲跌幅</div>
-                        <div class="kpi-value">{avg_return} %</div>
-                    </div>
-                    <div class="kpi-card">
-                        <div class="kpi-label">🔥 最大逆勢上漲 (軋空風險)</div>
-                        <div class="kpi-value" style="color:#F87171;">+{worst_squeeze} %</div>
-                    </div>
-                </div>
-                """,
-                unsafe_allow_html=True
+            # 預設排除 0 紅燈（只納入至少 1 顆紅燈以上的警示標的），並支援切換單一燈數
+            light_filter = st.radio(
+                "選擇納入勝率統計的警示燈號範圍（預設排除 0 紅燈）",
+                ["至少 1 紅燈 (排除 0 燈)", "僅看 3 紅燈", "僅看 2 紅燈", "僅看 1 紅燈"],
+                index=0,
+                horizontal=True
             )
 
-            st.dataframe(
-                hist_df.sort_values(by="累計漲跌幅(%)", ascending=True),
-                use_container_width=True,
-                height=520,
-                hide_index=True,
-                column_config={
-                    "觸發時股價": st.column_config.NumberColumn(format="%.2f"),
-                    "最新股價": st.column_config.NumberColumn(format="%.2f"),
-                    "累計漲跌幅(%)": st.column_config.NumberColumn(format="%.2f%%"),
-                    "最大潛在跌幅(%)": st.column_config.NumberColumn(format="%.2f%%"),
-                }
-            )
+            if light_filter == "僅看 3 紅燈":
+                scoped_df = raw_hist_df[raw_hist_df["紅燈警示數"] == 3].copy()
+                scope_desc = "僅納入「3 紅燈」標的"
+            elif light_filter == "僅看 2 紅燈":
+                scoped_df = raw_hist_df[raw_hist_df["紅燈警示數"] == 2].copy()
+                scope_desc = "僅納入「2 紅燈」標的"
+            elif light_filter == "僅看 1 紅燈":
+                scoped_df = raw_hist_df[raw_hist_df["紅燈警示數"] == 1].copy()
+                scope_desc = "僅納入「1 紅燈」標的"
+            else:
+                scoped_df = raw_hist_df[raw_hist_df["紅燈警示數"] >= 1].copy()
+                scope_desc = "納入「至少 1 紅燈」標的（已排除 0 紅燈）"
+
+            if len(scoped_df) > 0:
+                total_tracked = len(scoped_df)
+                down_count = len(scoped_df[scoped_df["累計漲跌幅(%)"] < 0])
+                win_rate = round((down_count / total_tracked) * 100, 1)
+                avg_return = round(scoped_df["累計漲跌幅(%)"].mean(), 2)
+                worst_squeeze = round(scoped_df["累計漲跌幅(%)"].max(), 2)
+
+                st.markdown(
+                    f"""
+                    <div class="kpi-grid">
+                        <div class="kpi-card">
+                            <div class="kpi-label">🎯 納入統計家數</div>
+                            <div class="kpi-value">{total_tracked} 檔</div>
+                        </div>
+                        <div class="kpi-card">
+                            <div class="kpi-label">✅ 後續下跌勝率 (看空準確率)</div>
+                            <div class="kpi-value" style="color:#34D399;">{win_rate} %</div>
+                        </div>
+                        <div class="kpi-card">
+                            <div class="kpi-label">📉 被點名後平均漲跌幅</div>
+                            <div class="kpi-value">{avg_return} %</div>
+                        </div>
+                        <div class="kpi-card">
+                            <div class="kpi-label">🔥 最大逆勢上漲 (軋空風險)</div>
+                            <div class="kpi-value" style="color:#F87171;">+{worst_squeeze} %</div>
+                        </div>
+                    </div>
+                    """,
+                    unsafe_allow_html=True
+                )
+
+                st.caption(
+                    f"📌 **勝率計算說明**：目前口徑為**「{scope_desc}」**，以**「最新收盤價相較於觸發日股價的累計漲跌幅 < 0%」**作為看空下跌成立條件（首次建立帳本時以一年前為起算日，後續每日新增標的以列入當日收盤價為起算點）。個股過程中的波段回檔幅度，請另行對照下方表格的「最大潛在跌幅(%)」。"
+                )
+
+                st.divider()
+                st.dataframe(
+                    scoped_df.sort_values(by="累計漲跌幅(%)", ascending=True),
+                    use_container_width=True,
+                    height=520,
+                    hide_index=True,
+                    column_config={
+                        "觸發時股價": st.column_config.NumberColumn(format="%.2f"),
+                        "最新股價": st.column_config.NumberColumn(format="%.2f"),
+                        "累計漲跌幅(%)": st.column_config.NumberColumn(format="%.2f%%"),
+                        "最大潛在跌幅(%)": st.column_config.NumberColumn(format="%.2f%%"),
+                    }
+                )
+            else:
+                st.info(f"目前歷史追蹤帳本中尚無符合「{scope_desc}」的標的。")
         else:
             st.info("歷史追蹤帳本初始化中，將於下一交易日更新數據。")
     except Exception:
