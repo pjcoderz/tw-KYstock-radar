@@ -196,10 +196,11 @@ def fetch_all_market_prices(info_df):
     return price_sub.dropna(subset=["收盤價"]).drop_duplicates(subset=["Code"])
 
 
-def fetch_tdcc_big_holders(prev_df):
+def fetch_tdcc_big_holders(info_df, prev_df, now_tw):
+    # 1. 主力：集保官方 OpenData 最新網址 (一次抓全市場)
     try:
         res = SESSION.get(
-            "https://smart.tdcc.com.tw/opendata/getOD.ashx?id=1-5",
+            "https://opendata.tdcc.com.tw/getOD.ashx?id=1-5",
             verify=False,
             timeout=30
         )
@@ -213,18 +214,57 @@ def fetch_tdcc_big_holders(prev_df):
                 tdcc_df.columns = ["Code", "千張大戶持股比(%)"]
                 tdcc_df["Code"] = tdcc_df["Code"].str.strip()
                 tdcc_df["千張大戶持股比(%)"] = clean_num(tdcc_df["千張大戶持股比(%)"])
-                print(f"[集保] 成功取得千張大戶資料：{len(tdcc_df)} 檔")
+                print(f"[集保] OpenData 成功取得千張大戶資料：{len(tdcc_df)} 檔")
                 return tdcc_df.drop_duplicates(subset=["Code"])
     except Exception as e:
         print(f"[集保] OpenData 連線異常: {e}")
 
-    if not prev_df.empty and "千張大戶持股比(%)" in prev_df.columns:
-        print("[集保] 啟動防洗白機制：保留前次儲存的集保大戶數據")
-        backup = prev_df[["Code", "千張大戶持股比(%)"]].copy()
-        backup["千張大戶持股比(%)"] = clean_num(backup["千張大戶持股比(%)"])
-        return backup.drop_duplicates(subset=["Code"])
+    # 2. 備援：若集保官網連不上，改用 FinMind 逐檔補抓所有 -KY 股
+    print("[集保] 啟動 FinMind 備援，補抓所有 -KY 股千張大戶資料...")
+    ky_codes = info_df[info_df["Name"].str.contains("-KY", na=False)]["Code"].tolist()
+    start_date = (now_tw - timedelta(days=21)).strftime("%Y-%m-%d")
+    records = []
+    for code in ky_codes:
+        try:
+            r = SESSION.get(
+                "https://api.finmindtrade.com/api/v4/data",
+                params={
+                    "dataset": "TaiwanStockHoldingSharesPer",
+                    "data_id": code,
+                    "start_date": start_date
+                },
+                timeout=15
+            )
+            if r.status_code == 200:
+                rows = r.json().get("data", [])
+                big_rows = [
+                    x for x in rows
+                    if "1,000,001" in str(x.get("HoldingSharesLevel", ""))
+                ]
+                if big_rows:
+                    latest = sorted(big_rows, key=lambda x: x.get("date", ""))[-1]
+                    records.append({
+                        "Code": str(code),
+                        "千張大戶持股比(%)": float(latest["percent"])
+                    })
+        except Exception:
+            continue
+        time.sleep(0.2)
 
-    print("[集保] 無歷史資料可沿用，本次暫以空值顯示")
+    if records:
+        print(f"[集保] FinMind 備援成功取得 {len(records)} 檔 KY 股大戶資料")
+        return pd.DataFrame(records).drop_duplicates(subset=["Code"])
+
+    # 3. 最後防線：保留前次儲存的有效數據不洗白
+    if not prev_df.empty and "千張大戶持股比(%)" in prev_df.columns:
+        valid_prev = prev_df.dropna(subset=["千張大戶持股比(%)"])
+        if not valid_prev.empty:
+            print("[集保] 啟動防洗白機制：保留前次儲存的集保大戶數據")
+            backup = valid_prev[["Code", "千張大戶持股比(%)"]].copy()
+            backup["千張大戶持股比(%)"] = clean_num(backup["千張大戶持股比(%)"])
+            return backup.drop_duplicates(subset=["Code"])
+
+    print("[集保] 暫無可用資料，本次以空值顯示")
     return pd.DataFrame()
 
 
@@ -235,7 +275,7 @@ def run_all():
 
     info_df = fetch_stock_info(prev_screening)
     price_sub = fetch_all_market_prices(info_df)
-    tdcc_df = fetch_tdcc_big_holders(prev_screening)
+    tdcc_df = fetch_tdcc_big_holders(info_df, prev_screening, now_tw)
 
     latest_price_map = dict(zip(price_sub["Code"], price_sub["收盤價"]))
 
