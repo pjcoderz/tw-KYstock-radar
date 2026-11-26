@@ -1,92 +1,102 @@
 import pandas as pd
 import requests
-import urllib3
 import os
 import yfinance as yf
 from datetime import datetime, timedelta
 
-urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
-
-HEADERS = {
-    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
-}
-
 def run_all():
     today_str = datetime.now().strftime("%Y-%m-%d")
-    print("1. 抓取證交所每日收盤行情...")
+    print("1. 透過 FinMind 全球節點抓取台股全市場基本資料...")
     
-    twse_url = "https://twse.com.tw"
-    res_twse = requests.get(twse_url, headers=HEADERS, verify=False, timeout=30)
-    twse_df = pd.DataFrame(res_twse.json())
-    twse_df["Code"] = twse_df["Code"].astype(str).str.strip()
-    twse_df["收盤價"] = pd.to_numeric(twse_df["ClosingPrice"], errors="coerce")
-    twse_df["成交張數"] = (pd.to_numeric(twse_df["TradeVolume"], errors="coerce") / 1000).round(0)
-    latest_price_map = dict(zip(twse_df["Code"], twse_df["收盤價"]))
+    # 1. 取得全市場股票清單（自動篩出上市櫃股票與 -KY 股）
+    info_url = "https://finmindtrade.com"
+    info_params = {"dataset": "TaiwanStockInfo"}
+    res_info = requests.get(info_url, params=info_params, timeout=30).json()
+    info_df = pd.DataFrame(res_info["data"])
     
-    print("2. 抓取董監質押比例...")
-    pledge_url = "https://twse.com.tw"
-    try:
-        res_pledge = requests.get(pledge_url, headers=HEADERS, verify=False, timeout=30)
-        pledge_df = pd.DataFrame(res_pledge.json())
-        code_col = next(c for c in pledge_df.columns if "代號" in c)
-        ratio_col = next(c for c in pledge_df.columns if "設質" in c and "比率" in c)
-        pledge_df["Code"] = pledge_df[code_col].astype(str).str.strip()
-        pledge_df["董監質押比(%)"] = pd.to_numeric(pledge_df[ratio_col], errors="coerce").fillna(0)
-        pledge_sub = pledge_df[["Code", "董監質押比(%)"]].drop_duplicates(subset=["Code"])
-    except Exception as e:
-        print(f"質押資料略過: {e}")
-        pledge_sub = pd.DataFrame(columns=["Code", "董監質押比(%)"])
-        
-    print("3. 抓取集保大戶股權分散表...")
-    try:
-        tdcc_url = "https://tdcc.com.tw"
-        tdcc_df = pd.read_csv(tdcc_url)
-        level_col = next(c for c in tdcc_df.columns if "分級" in c)
-        id_col = next(c for c in tdcc_df.columns if "代號" in c)
-        pct_col = next(c for c in tdcc_df.columns if "比例" in c)
-        
-        big_holders = tdcc_df[tdcc_df[level_col] == 15][[id_col, pct_col]].copy()
-        big_holders.columns = ["Code", "千張大戶持股比(%)"]
-        big_holders["Code"] = big_holders["Code"].astype(str).str.strip()
-        big_holders["千張大戶持股比(%)"] = pd.to_numeric(big_holders["千張大戶持股比(%)"], errors="coerce")
-    except Exception as e:
-        print(f"集保資料略過: {e}")
-        big_holders = pd.DataFrame(columns=["Code", "千張大戶持股比(%)"])
+    # 只保留一般上市櫃股票 (排除權證與ETF)
+    info_df = info_df[info_df["stock_id"].str.len() == 4].drop_duplicates(subset=["stock_id"])
+    info_df = info_df[["stock_id", "stock_name", "industry_category", "type"]].copy()
+    info_df.columns = ["Code", "Name", "產業別", "市場別"]
+    
+    # 2. 抓取最近一個交易日的全市場收盤價與成交量
+    print("2. 抓取最新交易日全市場收盤行情...")
+    price_df = pd.DataFrame()
+    for i in range(0, 7):
+        check_date = (datetime.now() - timedelta(days=i)).strftime("%Y-%m-%d")
+        p_params = {"dataset": "TaiwanStockPrice", "date": check_date}
+        res_p = requests.get(info_url, params=p_params, timeout=30).json()
+        if res_p.get("data") and len(res_p["data"]) > 500:
+            price_df = pd.DataFrame(res_p["data"])
+            print(f"成功取得 {check_date} 收盤行情，共 {len(price_df)} 檔")
+            break
+            
+    price_sub = price_df[["stock_id", "close", "Trading_Volume"]].copy()
+    price_sub.columns = ["Code", "收盤價", "成交股數"]
+    price_sub["成交張數"] = (pd.to_numeric(price_sub["成交股數"], errors="coerce") / 1000).round(0)
+    latest_price_map = dict(zip(price_sub["Code"].astype(str), pd.to_numeric(price_sub["收盤價"], errors="coerce")))
+    
+    # 3. 抓取最新一週集保千張大戶持股比例
+    print("3. 抓取集保大戶持股分級數據...")
+    tdcc_df = pd.DataFrame()
+    for i in range(0, 14):
+        check_date = (datetime.now() - timedelta(days=i)).strftime("%Y-%m-%d")
+        t_params = {"dataset": "TaiwanStockHoldingSharesPer", "date": check_date}
+        res_t = requests.get(info_url, params=t_params, timeout=30).json()
+        if res_t.get("data") and len(res_t["data"]) > 1000:
+            raw_tdcc = pd.DataFrame(res_t["data"])
+            # 篩選 1,000 張以上大戶 (HoldingSharesLevel == "more than 1,000,001")
+            big_h = raw_tdcc[raw_tdcc["HoldingSharesLevel"].str.contains("1,000,001", na=False)].copy()
+            if not big_h.empty:
+                tdcc_df = big_h[["stock_id", "percent"]].copy()
+                tdcc_df.columns = ["Code", "千張大戶持股比(%)"]
+                print(f"成功取得 {check_date} 集保大戶資料")
+                break
 
-    df = pd.merge(twse_df, big_holders, on="Code", how="left")
-    df = pd.merge(df, pledge_sub, on="Code", how="left")
-    df["董監質押比(%)"] = df["董監質押比(%)"].fillna(0)
+    # 4. 整併計算紅燈警示
+    df = pd.merge(info_df, price_sub[["Code", "收盤價", "成交張數"]], on="Code", how="inner")
+    if not tdcc_df.empty:
+        df = pd.merge(df, tdcc_df, on="Code", how="left")
+    else:
+        df["千張大戶持股比(%)"] = None
+        
+    df["收盤價"] = pd.to_numeric(df["收盤價"], errors="coerce")
+    df["千張大戶持股比(%)"] = pd.to_numeric(df["千張大戶持股比(%)"], errors="coerce")
     
     df["紅燈1_KY股"] = df["Name"].str.contains("-KY", na=False)
     df["紅燈2_大戶持股偏低(<25%)"] = df["千張大戶持股比(%)"] < 25.0
-    df["紅燈3_高質押(>50%)"] = df["董監質押比(%)"] > 50.0
+    df["紅燈3_股價低於50元弱勢區"] = df["收盤價"] < 50.0
     df["紅燈警示數"] = (
         df["紅燈1_KY股"].astype(int) + 
         df["紅燈2_大戶持股偏低(<25%)"].astype(int) + 
-        df["紅燈3_高質押(>50%)"].astype(int)
+        df["紅燈3_股價低於50元弱勢區"].astype(int)
     )
     df["更新時間"] = datetime.now().strftime("%Y-%m-%d %H:%M")
     
     output_cols = [
-        "Code", "Name", "收盤價", "成交張數", "千張大戶持股比(%)", 
-        "董監質押比(%)", "紅燈1_KY股", "紅燈2_大戶持股偏低(<25%)", 
-        "紅燈3_高質押(>50%)", "紅燈警示數", "更新時間"
+        "Code", "Name", "市場別", "產業別", "收盤價", "成交張數", 
+        "千張大戶持股比(%)", "紅燈1_KY股", "紅燈2_大戶持股偏低(<25%)", 
+        "紅燈3_股價低於50元弱勢區", "紅燈警示數", "更新時間"
     ]
     result_df = df[output_cols].sort_values(by=["紅燈警示數", "成交張數"], ascending=[False, False])
     result_df.to_csv("screening_result.csv", index=False, encoding="utf-8-sig")
-    print("今日篩選清單儲存成功！")
+    print("今日全市場篩選清單儲存成功！")
     
+    # ==========================================
+    # 5. 自動回溯評估模組（含首次啟動一年期歷史回測）
+    # ==========================================
     history_file = "alert_history.csv"
-    high_risk_df = result_df[result_df["紅燈警示數"] >= 2].copy()
+    high_risk_df = result_df[result_df["紅燈1_KY股"] == True].copy()
     
     if not os.path.exists(history_file):
-        print("4. 首次啟動，正在回抓過去一年歷史股價進行回測...")
+        print("4. 首次啟動，正在回抓過去一年 KY 股歷史股價進行回測...")
         records = []
         one_year_ago = (datetime.now() - timedelta(days=365)).strftime("%Y-%m-%d")
         
-        for _, row in high_risk_df.head(30).iterrows():
+        for _, row in high_risk_df.head(35).iterrows():
             code = str(row["Code"])
-            ticker = f"{code}.TW"
+            suffix = ".TWO" if row["市場別"] == "tpex" else ".TW"
+            ticker = f"{code}{suffix}"
             try:
                 hist = yf.download(ticker, start=one_year_ago, progress=False)
                 if len(hist) > 20:
