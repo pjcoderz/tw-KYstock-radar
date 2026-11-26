@@ -196,6 +196,22 @@ st.markdown(
         color: {t["text"]};
     }}
 
+    /* 條件開關說明卡 */
+    .rule-panel {{
+        background: {t["card_bg"]};
+        border: 1px solid {t["border"]};
+        border-radius: 16px;
+        padding: 1rem 1.2rem;
+        margin-bottom: 1rem;
+        backdrop-filter: blur(10px);
+    }}
+    .rule-note {{
+        font-size: 0.82em;
+        color: {t["subtext"]};
+        line-height: 1.45;
+        margin-top: 0.2rem;
+    }}
+
     /* 手機版高風險個股精緻卡片 */
     .stock-card {{
         background: {t["card_bg"]};
@@ -340,18 +356,69 @@ with tab1:
             unsafe_allow_html=True
         )
 
-        with st.container():
-            col1, col2, col3 = st.columns([1.2, 1, 1.3])
-            with col1:
-                min_alerts = st.slider("最低紅燈警示數", min_value=1, max_value=3, value=2)
-            with col2:
-                only_ky = st.checkbox("僅顯示 -KY 股", value=False)
-            with col3:
-                search_code = st.text_input("搜尋代號或名稱", placeholder="例如：6591 或 動力")
+        # --- 三顆紅燈條件開關面板 ---
+        st.markdown('<div class="rule-panel">', unsafe_allow_html=True)
+        st.markdown("#### 🎛️ 紅燈條件開關篩選（可依你重視的風險維度自由開啟）")
 
-        filtered_df = df[df["紅燈警示數"] >= min_alerts].copy()
-        if only_ky:
-            filtered_df = filtered_df[filtered_df["紅燈1_KY股"] == True]
+        sw_col1, sw_col2, sw_col3 = st.columns(3)
+        with sw_col1:
+            sw_ky = st.toggle("條件 1：KY 架構風險", value=False)
+            st.markdown(
+                '<div class="rule-note"><b>標準：</b>股票名稱含 <code>-KY</code><br>海外註冊架構，資訊揭露與跨境監理透明度需多留心。</div>',
+                unsafe_allow_html=True
+            )
+        with sw_col2:
+            sw_holder = st.toggle("條件 2：千張大戶持股偏低", value=False)
+            st.markdown(
+                '<div class="rule-note"><b>標準：</b>千張大戶持股比 <b>低於 25%</b><br>大型籌碼集中度較弱，遇逆風時下檔支撐較薄。</div>',
+                unsafe_allow_html=True
+            )
+        with sw_col3:
+            sw_low_price = st.toggle("條件 3：低價弱勢區", value=False)
+            st.markdown(
+                '<div class="rule-note"><b>標準：</b>最新收盤價 <b>低於 50 元</b><br>處於低單價區間，資金參與與流動性波動風險較高。</div>',
+                unsafe_allow_html=True
+            )
+
+        opt_col1, opt_col2, opt_col3 = st.columns([1.4, 1.2, 1.4])
+        with opt_col1:
+            combine_mode = st.radio(
+                "開啟多顆開關時的篩選邏輯",
+                ["符合任一開啟條件 (OR)", "同時符合所有開啟條件 (AND)"],
+                index=0,
+                horizontal=True,
+                disabled=not (sw_ky or sw_holder or sw_low_price)
+            )
+        with opt_col2:
+            min_alerts = st.slider("最低紅燈警示數門檻", min_value=1, max_value=3, value=2)
+        with opt_col3:
+            search_code = st.text_input("搜尋代號或名稱", placeholder="例如：6591 或 動力")
+
+        st.markdown("</div>", unsafe_allow_html=True)
+
+        # 依開關狀態組合篩選條件
+        active_masks = []
+        if sw_ky:
+            active_masks.append(df["紅燈1_KY股"] == True)
+        if sw_holder:
+            active_masks.append(df["紅燈2_大戶持股偏低(<25%)"] == True)
+        if sw_low_price:
+            active_masks.append(df["紅燈3_股價低於50元弱勢區"] == True)
+
+        if active_masks:
+            if combine_mode == "同時符合所有開啟條件 (AND)":
+                cond_mask = active_masks[0]
+                for m in active_masks[1:]:
+                    cond_mask = cond_mask & m
+            else:
+                cond_mask = active_masks[0]
+                for m in active_masks[1:]:
+                    cond_mask = cond_mask | m
+            filtered_df = df[cond_mask & (df["紅燈警示數"] >= min_alerts)].copy()
+        else:
+            # 未開啟任何特定條件開關時，依最低紅燈警示數門檻篩選
+            filtered_df = df[df["紅燈警示數"] >= min_alerts].copy()
+
         if search_code:
             kw = search_code.strip()
             filtered_df = filtered_df[
