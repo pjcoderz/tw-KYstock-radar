@@ -13,9 +13,8 @@ HEADERS = {
 
 def run_all():
     today_str = datetime.now().strftime("%Y-%m-%d")
-    print("開始抓取證交所每日收盤行情...")
+    print("1. 抓取證交所每日收盤行情...")
     
-    # 1. 抓取證交所當日全市場收盤行情
     twse_url = "https://twse.com.tw"
     res_twse = requests.get(twse_url, headers=HEADERS, verify=False, timeout=30)
     twse_df = pd.DataFrame(res_twse.json())
@@ -24,14 +23,13 @@ def run_all():
     twse_df["成交張數"] = (pd.to_numeric(twse_df["TradeVolume"], errors="coerce") / 1000).round(0)
     latest_price_map = dict(zip(twse_df["Code"], twse_df["收盤價"]))
     
-    # 2. 抓取證交所董監事持股與質押比例（加入防呆避免欄位名稱變動）
-    print("開始抓取董監質押比例...")
+    print("2. 抓取董監質押比例...")
     pledge_url = "https://twse.com.tw"
     try:
         res_pledge = requests.get(pledge_url, headers=HEADERS, verify=False, timeout=30)
         pledge_df = pd.DataFrame(res_pledge.json())
-        code_col = [c for c in pledge_df.columns if "代號" in c][0]
-        ratio_col = [c for c in pledge_df.columns if "設質" in c and "比率" in c][0]
+        code_col = next(c for c in pledge_df.columns if "代號" in c)
+        ratio_col = next(c for c in pledge_df.columns if "設質" in c and "比率" in c)
         pledge_df["Code"] = pledge_df[code_col].astype(str).str.strip()
         pledge_df["董監質押比(%)"] = pd.to_numeric(pledge_df[ratio_col], errors="coerce").fillna(0)
         pledge_sub = pledge_df[["Code", "董監質押比(%)"]].drop_duplicates(subset=["Code"])
@@ -39,14 +37,13 @@ def run_all():
         print(f"質押資料略過: {e}")
         pledge_sub = pd.DataFrame(columns=["Code", "董監質押比(%)"])
         
-    # 3. 抓取集保中心最新千張大戶持股比
-    print("開始抓取集保大戶股權分散表...")
+    print("3. 抓取集保大戶股權分散表...")
     try:
         tdcc_url = "https://tdcc.com.tw"
         tdcc_df = pd.read_csv(tdcc_url)
-        level_col = [c for c in tdcc_df.columns if "分級" in c][0]
-        id_col = [c for c in tdcc_df.columns if "代號" in c][0]
-        pct_col = [c for c in tdcc_df.columns if "比例" in c][0]
+        level_col = next(c for c in tdcc_df.columns if "分級" in c)
+        id_col = next(c for c in tdcc_df.columns if "代號" in c)
+        pct_col = next(c for c in tdcc_df.columns if "比例" in c)
         
         big_holders = tdcc_df[tdcc_df[level_col] == 15][[id_col, pct_col]].copy()
         big_holders.columns = ["Code", "千張大戶持股比(%)"]
@@ -56,7 +53,6 @@ def run_all():
         print(f"集保資料略過: {e}")
         big_holders = pd.DataFrame(columns=["Code", "千張大戶持股比(%)"])
 
-    # 4. 整併全市場資料並計算三道紅燈
     df = pd.merge(twse_df, big_holders, on="Code", how="left")
     df = pd.merge(df, pledge_sub, on="Code", how="left")
     df["董監質押比(%)"] = df["董監質押比(%)"].fillna(0)
@@ -80,12 +76,11 @@ def run_all():
     result_df.to_csv("screening_result.csv", index=False, encoding="utf-8-sig")
     print("今日篩選清單儲存成功！")
     
-    # 5. 自動回溯評估模組
     history_file = "alert_history.csv"
     high_risk_df = result_df[result_df["紅燈警示數"] >= 2].copy()
     
     if not os.path.exists(history_file):
-        print("首次啟動，正在回抓過去一年歷史股價進行回測...")
+        print("4. 首次啟動，正在回抓過去一年歷史股價進行回測...")
         records = []
         one_year_ago = (datetime.now() - timedelta(days=365)).strftime("%Y-%m-%d")
         
@@ -95,14 +90,14 @@ def run_all():
             try:
                 hist = yf.download(ticker, start=one_year_ago, progress=False)
                 if len(hist) > 20:
-                    close_series = hist["Close"].squeeze()
-                    high_series = hist["High"].squeeze()
-                    low_series = hist["Low"].squeeze()
+                    close_vals = hist["Close"].to_numpy().flatten()
+                    high_vals = hist["High"].to_numpy().flatten()
+                    low_vals = hist["Low"].to_numpy().flatten()
                     
-                    entry_price = round(float(close_series.iloc[0]), 2)
-                    curr_price = round(float(close_series.iloc[-1]), 2)
-                    high_p = round(float(high_series.max()), 2)
-                    low_p = round(float(low_series.min()), 2)
+                    entry_price = round(float(close_vals.item(0)), 2)
+                    curr_price = round(float(close_vals.item(-1)), 2)
+                    high_p = round(float(high_vals.max()), 2)
+                    low_p = round(float(low_vals.min()), 2)
                     pct_change = round(((curr_price - entry_price) / entry_price) * 100, 2)
                     max_drop = round(((low_p - entry_price) / entry_price) * 100, 2)
                     
