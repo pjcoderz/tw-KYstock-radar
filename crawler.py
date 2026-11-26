@@ -70,5 +70,5 @@ def fetch_stock_info(prev_df):
         res.raise_for_status()
         data = res.json().get("data", [])
         if data:
-            info_df = pd.DataFrame(data)
-       info_df = info_df[info_df["stock_id"].str.len() == 4].drop_duplicates(subset=["stock_id"])
+        info_df = pd.DataFrame(data)
+        info_df = info_df[info_df["stock_id"].str.len() == 4].drop_duplicates(subset=["stock_id"])
